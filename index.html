@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>CBZ Reader</title>
+	<script src="https://unpkg.com/fflate"></script>
+	<style>
+		body {
+			margin: 0;
+			padding: 0;
+		}
+
+		#images {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+		}
+
+		img {
+			max-width: 100%;
+			margin: 10px 0;
+		}
+	</style>
+</head>
+
+<body>
+	<input type="file" id="fileInput" accept=".zip,.cbz">
+	<div id="images"></div>
+
+	<script>
+		const DB_NAME = 'ImageViewer';
+		const STORE_NAME = 'images';
+		const dbPromise = indexedDB.open(DB_NAME, 1);
+
+		dbPromise.onupgradeneeded = (event) => {
+			const db = event.target.result;
+			db.createObjectStore(STORE_NAME);
+		};
+
+		async function getDb() {
+			return new Promise((resolve, reject) => {
+				const request = indexedDB.open(DB_NAME, 1);
+				request.onerror = reject;
+				request.onsuccess = (event) => resolve(event.target.result);
+			});
+		}
+
+		async function clearStore() {
+			const db = await getDb();
+			return new Promise((resolve, reject) => {
+				const tx = db.transaction(STORE_NAME, 'readwrite');
+				const store = tx.objectStore(STORE_NAME);
+				const req = store.clear();
+				req.onsuccess = resolve;
+				req.onerror = reject;
+			});
+		}
+
+		async function storeImage(filename, data) {
+			const db = await getDb();
+			return new Promise((resolve, reject) => {
+				const tx = db.transaction(STORE_NAME, 'readwrite');
+				const store = tx.objectStore(STORE_NAME);
+				const blob = new Blob([data], { type: getMimeType(filename) });
+				const req = store.put(blob, filename);
+				req.onsuccess = resolve;
+				req.onerror = reject;
+			});
+		}
+
+		async function getAllFilenames() {
+			const db = await getDb();
+			return new Promise((resolve, reject) => {
+				const tx = db.transaction(STORE_NAME, 'readonly');
+				const store = tx.objectStore(STORE_NAME);
+				const req = store.getAllKeys();
+				req.onsuccess = () => resolve(req.result);
+				req.onerror = reject;
+			});
+		}
+
+		async function getImageBlob(filename) {
+			const db = await getDb();
+			return new Promise((resolve, reject) => {
+				const tx = db.transaction(STORE_NAME, 'readonly');
+				const store = tx.objectStore(STORE_NAME);
+				const req = store.get(filename);
+				req.onsuccess = () => resolve(req.result);
+				req.onerror = reject;
+			});
+		}
+
+		function getMimeType(filename) {
+			const ext = filename.split('.').pop().toLowerCase();
+			const types = {
+				jpg: 'image/jpeg', jpeg: 'image/jpeg',
+				png: 'image/png',
+				gif: 'image/gif',
+				webp: 'image/webp'
+			};
+			return types[ext] || 'image/jpeg';
+		}
+
+		function isImage(filename) {
+			return /\.(jpg|jpeg|png|gif|webp)$/i.test(filename);
+		}
+
+		function naturalSort(a, b) {
+			return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+		}
+
+		async function displayImages() {
+			const container = document.getElementById('images');
+			container.innerHTML = '';
+			const filenames = await getAllFilenames();
+			if (filenames.length === 0) return;
+			filenames.sort(naturalSort);
+			for (const filename of filenames) {
+				const blob = await getImageBlob(filename);
+				const url = URL.createObjectURL(blob);
+				const img = document.createElement('img');
+				img.src = url;
+				container.appendChild(img);
+			}
+		}
+
+		async function handleFile(file) {
+			await clearStore();
+			const arrayBuffer = await file.arrayBuffer();
+			const uint8 = new Uint8Array(arrayBuffer);
+			fflate.unzip(uint8, (err, data) => {
+				if (err) {
+					console.error('Unzip error:', err);
+					return;
+				}
+				const filenames = Object.keys(data).filter(isImage).sort(naturalSort);
+				filenames.forEach((filename) => {
+					storeImage(filename, data[filename]);
+				});
+				displayImages();
+			});
+		}
+
+		document.getElementById('fileInput').addEventListener('change', (event) => {
+			const file = event.target.files[0];
+			if (file && (file.name.endsWith('.zip') || file.name.endsWith('.cbz'))) {
+				handleFile(file);
+			}
+		});
+
+		// Load existing images on page load
+		displayImages();
+	</script>
+</body>
+
+</html>
